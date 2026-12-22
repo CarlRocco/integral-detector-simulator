@@ -381,13 +381,30 @@ function findTrigger(t0, win) {
 function acquire() {
   const win = S.td * 10, on = active(); if (!on.length) { frames = []; return; }
   tNow += win + 0.0237137; if (tNow > 40) tNow -= 40;
-  const tr = findTrigger(tNow, win), tA = tr.t - S.trig.pos * S.td, n = win < 1e-6 ? 4001 : 4000;
+  const tr = findTrigger(tNow, win), tA = tr.t - S.trig.pos * S.td, n = win < 1e-6 ? 4001 : Math.max(4000, Math.ceil(win / 2.5e-6)); // slow sweeps need about 70 samples per chop cycle
   const r = det.record([...new Set(on.map(c => c.node))], tA, tA + win, n); r.ch.forEach(c => r[c.id] = c); r.mhz = S.gen.mhz;
   if (S.math.on && !mathRF()) r.MATH = { base: mathWave(id => r[id].base), env: null };
   trigState = tr.ok ? 'Triggered' : 'Auto (no trigger)';
   frames.push(r); while (frames.length > S.ovl) frames.shift();
 }
 // ---- drawing, shared by the screen and the saved pictures
+// Top and bottom edges of a filled trace. When the chop cycles are too close together to draw one by one,
+// each cycle becomes one point, so the picture is a solid band with no false gaps.
+function edges(o, r, bf, band) {
+  const X = [], top = [], bot = [], n = r.n, e = i => o.env ? Math.abs(o.env[i]) * bf : 0;
+  if (!band) { for (let i = 0; i < n; i++) { X.push(i / (n - 1)); top.push(o.base[i] + e(i)); bot.push(o.base[i] - e(i)); } return [X, top, bot]; }
+  // Whole chop cycles only. The first 1.5 us of each is skipped because it can still show the cycle before.
+  const m0 = Math.ceil(r.tA / TCH), m1 = Math.floor(r.tB / TCH), win = r.tB - r.tA;
+  for (let m = m0; m < m1; m++) {
+    let a = -1 / 0, b = 1 / 0; const i1 = Math.min(n - 1, Math.floor(((m + 1) * TCH - r.tA) / r.h));
+    for (let i = Math.max(0, Math.ceil((m * TCH + 1.5e-6 - r.tA) / r.h)); i <= i1; i++) { a = Math.max(a, o.base[i] + e(i)); b = Math.min(b, o.base[i] - e(i)); }
+    X.push(((m + .5) * TCH - r.tA) / win); top.push(a); bot.push(b);
+  }
+  // carry the edges in a straight line to both sides of the screen
+  const k = X.length - 1, line = (v, p, q, x) => v[p] + (v[q] - v[p]) * (x - X[p]) / (X[q] - X[p]), L = [line(top, 0, 1, 0), line(bot, 0, 1, 0)], R = [line(top, k - 1, k, 1), line(bot, k - 1, k, 1)];
+  X.unshift(0); top.unshift(L[0]); bot.unshift(L[1]); X.push(1); top.push(R[0]); bot.push(R[1]);
+  return [X, top, bot];
+}
 function drawScope(g, X, Y, W, H, th, lw) {
   const dark = th === 'screen', D = 10, R = 8; g.save(); g.translate(X, Y); g.fillStyle = dark ? '#0d141b' : '#fff'; g.fillRect(0, 0, W, H);
   g.beginPath(); g.rect(0, 0, W, H); g.clip(); const dx = W / D, dy = H / R; g.lineWidth = lw * .6; g.strokeStyle = dark ? '#33424f' : '#c8cfd6'; g.beginPath();
@@ -397,10 +414,10 @@ function drawScope(g, X, Y, W, H, th, lw) {
   traces().forEach(([c, k]) => {
     const col = COL[th][k], off = offs(c), y = v => H / 2 - (c.pos + (v - off) / c.vd) * dy, multi = frames.length > 1;
     frames.forEach(r => {
-      const o = r[c.node]; if (!o) return; const cyc = r.mhz * 1e6 * (r.tB - r.tA), fill = o.env && cyc > 250, w = 2 * Math.PI * r.mhz * 1e6, bf = bwf();
+      const o = r[c.node]; if (!o) return; const cyc = r.mhz * 1e6 * (r.tB - r.tA), band = (r.tB - r.tA) / TCH * 4.5 * lw > W, fill = band || o.env && cyc > 250, w = 2 * Math.PI * r.mhz * 1e6, bf = bwf();
       g.strokeStyle = g.fillStyle = col; g.lineWidth = lw * 1.6; g.lineJoin = 'round'; g.setLineDash([]);
       if (fill) {
-        g.globalAlpha = multi ? .25 : dark ? .75 : .55; g.beginPath(); const m = r.n; for (let i = 0; i < m; i++) g.lineTo(i / (m - 1) * W, y(o.base[i] + o.env[i] * bf)); for (let i = m - 1; i >= 0; i--) g.lineTo(i / (m - 1) * W, y(o.base[i] - o.env[i] * bf)); g.closePath(); g.fill(); g.globalAlpha = multi ? .4 : 1; g.lineWidth = lw * .8; g.stroke();
+        g.globalAlpha = multi ? .25 : dark ? .75 : .55; g.beginPath(); const [X, top, bot] = edges(o, r, bf, band), m = X.length; for (let i = 0; i < m; i++) g.lineTo(X[i] * W, y(top[i])); for (let i = m - 1; i >= 0; i--) g.lineTo(X[i] * W, y(bot[i])); g.closePath(); g.fill(); g.globalAlpha = multi ? .4 : 1; g.lineWidth = lw * .8; g.stroke();
       } else {
         g.globalAlpha = multi ? .45 : 1; g.beginPath();
         if (o.env || r.n <= cols * 1.5) for (let i = 0; i < r.n; i++) { const v = o.base[i] + (o.env ? o.env[i] * bf * Math.cos(w * (r.tA + i * r.h)) : 0); g.lineTo(i / (r.n - 1) * W, y(v)); }
@@ -511,7 +528,7 @@ $('copyscope').onclick = () => picture().toBlob(async b => { try { await navigat
   cv.onpointerdown = e => { if (!S.curs) return; const [x, y] = at(e), l = [...S.cur.t.map((v, i) => ['t', i, Math.abs(v - x)]), ...S.cur.v.map((v, i) => ['v', i, Math.abs(v - y)])].sort((a, b) => a[2] - b[2])[0]; if (l[2] < .4) { drag = l; cv.setPointerCapture(e.pointerId); } };
   cv.onpointermove = e => { if (!drag) return; const [x, y] = at(e); S.cur[drag[0]][drag[1]] = drag[0] === 't' ? Math.max(0, Math.min(10, x)) : Math.max(-4, Math.min(4, y)); paint(); }; cv.onpointerup = () => drag = null; }
 window.addEventListener('resize', paint);
-window.SIM = { S, quick, picture, schemPicture, frames: () => frames, QUICK, autoset, probe };
+window.SIM = { S, edges, quick, picture, schemPicture, frames: () => frames, QUICK, autoset, probe };
 quick(0); requestAnimationFrame(loop);
 })();
 </script></body></html>
