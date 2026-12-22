@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Integral Detector Simulator</title><style>:root{--bg:#e9edf1;--panel:#fff;--ink:#1c2733;--mute:#546270;--line:#c9d1d9;--pri:#1d5fa8}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",Arial,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",Arial,sans-serif}
 header{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
 h1{font-size:17px;margin:0;font-weight:600}h2{font-size:14px;margin:0;font-weight:600}h3{font-size:14px;margin:12px 0 2px}.sp{flex:1}
 button,select,input{font:inherit;color:inherit}button,select,input[type=number],input[type=text]{border:1px solid #9fabb7;border-radius:4px;background:#fff;padding:4px 9px;min-height:30px}
@@ -37,6 +37,8 @@ dialog{max-width:620px;border:1px solid var(--line);border-radius:8px;padding:18
  </div>
  <div class="panel row"><h2>Jumpers</h2><label class="ck"><input type="checkbox" id="a3"> 3 dB</label><label class="ck"><input type="checkbox" id="a6"> 6 dB</label><label class="ck"><input type="checkbox" id="a12"> 12 dB</label><label class="ck"><input type="checkbox" id="jp1"> <span id="jpname">Audio gain (JP1)</span></label>
   <div id="read"></div></div>
+ <div class="panel row"><h2>Load on J2, OUT+ to OUT-</h2><select id="ltype" aria-label="Load on J2"><option value="open">Nothing connected</option><option value="xfmr">600 ohm transformer</option><option value="res">600 ohm resistor</option></select>
+  <label id="lhbox">Primary inductance <span><input type="number" id="lh" min="0.02" max="5" step="any" value="1"> H</span></label></div>
 </section>
 <section id="right">
  <div class="panel" id="scope"><canvas id="cv" aria-label="Oscilloscope screen"></canvas><div id="meas"></div></div>
@@ -64,7 +66,7 @@ dialog{max-width:620px;border:1px solid var(--line);border-radius:8px;padding:18
 <h3>What is approximate</h3>
 <ul><li>RF levels and amplifier compression. The RF gain (8.2 dB) was worked out from the measured distortion.</li><li>Audio levels. They can differ from board to board, and the two board types read about 25% apart on the depot test set.</li><li>Edge speeds and delays below about 1 microsecond.</li><li>The depot readings. The test adapter's schematic was not available.</li></ul>
 <h3>What is not included</h3>
-<ul><li>Noise, probe loading, faults, and the SYNC IN input.</li><li>The outputs are shown with nothing connected to J2.</li></ul>
+<ul><li>Noise, probe loading, faults, and the SYNC IN input.</li><li>The real load on J2. The 600 ohm transformer is ideal, and its inductance is a guess until the real one is measured.</li></ul>
 <form method="dialog"><button class="pri">Close</button></form></dialog>
 <script>// Integral detector circuit model (MK20A and MK20B). No screen code here, so it can be tested on its own.
 // Slow signals are stepped in time. RF is carried as an envelope and the carrier is added when drawn.
@@ -102,7 +104,8 @@ function sq(t, delay, tr) {
 const DEFAULT_GEN = { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 };
 
 class Detector {
-  constructor(board, gen, jp) {
+  // load across OUT+ and OUT-: ohms (0 = nothing connected) and transformer inductance in henries (0 = resistor)
+  constructor(board, gen, jp, load) {
     this.b = typeof board === 'string' ? BOARDS[board] : board;
     this.g = Object.assign({}, DEFAULT_GEN, gen);
     this.jp = Object.assign({ a3: false, a6: false, a12: false, jp1: false }, jp);
@@ -110,6 +113,8 @@ class Detector {
     this.a0 = this.g.on ? Math.sqrt(0.1 * 10 ** (this.g.dbm / 10)) : 0;
     this.kAtt = dbv(-this.b.il - att); this.kAmp = dbv(this.b.gain + this.b.il); this.k24 = dbv(-24);
     this.r25 = this.jp.jp1 ? 1 / (1 / 1000 + 1 / 2000) : 1000;
+    this.load = Object.assign({ ohms: 0, henries: 0 }, load);
+    this.gOut = 1 / 511 + 1 / 1000 + (this.load.ohms ? 2 / this.load.ohms : 0);
     this.reset(0);
   }
   mod(t) { return Math.max(0, 1 + this.g.m90 / 100 * Math.sin(2 * Math.PI * 90 * t) + this.g.m150 / 100 * Math.sin(2 * Math.PI * 150 * t)); }
@@ -128,7 +133,7 @@ class Detector {
   reset(t) {
     const on = det(limit(this.a0 * this.kAtt * this.kAmp)), off = det(this.a0 * this.kAtt * this.kAmp * this.k24);
     this.t = t; this.v = VQ + det(this.envAmp(t)); this.q12 = VQ + (on + off) / 2 - V8; this.p = 0;
-    this.vc9 = -V8 / 2; this.xo = this.v - this.q12; this.y = V8; this.c17 = V8; this.c22 = V8; this.op = 0; this.om = 0;
+    this.vc9 = -V8 / 2; this.xo = this.v - this.q12; this.y = V8; this.c17 = V8; this.c22 = V8; this.op = 0; this.om = 0; this.il = 0;
     this.derive();
   }
   derive() { this.n19 = V8 + (this.y - V8) * 2000 / 2495.4; this.plus = this.n19; this.minus = 2 * V8 - this.n19; }
@@ -143,9 +148,11 @@ class Detector {
     const i10 = (this.c9in(t) - this.vc9 - V8) / 1e5; this.vc9 += i10 / 1e-7 * dt;
     let y = V8 - 2000 * ((this.xo - V8) / this.r25 + i10); y = Math.min(13.5, Math.max(1.5, y));
     this.y += (y - this.y) * (1 - Math.exp(-dt / 160e-9)); this.derive();
-    const e = 1 - Math.exp(-dt / 3.38e-6);     // R16/R17 with C18
-    this.op += ((this.plus - this.c17) * 1000 / 1511 - this.op) * e; this.c17 += (this.plus - this.op - this.c17) / 511 / 1e-5 * dt;
-    this.om += ((this.minus - this.c22) * 1000 / 1511 - this.om) * e; this.c22 += (this.minus - this.om - this.c22) / 511 / 1e-5 * dt;
+    // R16/R17/C18 and the load. The outputs are equal and opposite, so each side sees half of the load.
+    const G = this.gOut, e = 1 - Math.exp(-dt * G / 1e-8);
+    this.op += (((this.plus - this.c17) / 511 - this.il) / G - this.op) * e; this.c17 += (this.plus - this.op - this.c17) / 511 / 1e-5 * dt;
+    this.om += (((this.minus - this.c22) / 511 + this.il) / G - this.om) * e; this.c22 += (this.minus - this.om - this.c22) / 511 / 1e-5 * dt;
+    if (this.load.henries) this.il += (this.op - this.om) / this.load.henries * dt;
   }
   runTo(t, max) { const n = Math.ceil((t - this.t) / max - 1e-9); if (n > 0) { const dt = (t - this.t) / n; for (let i = 0; i < n; i++) this.step(dt); } }
   // Record nodes from tA to tB. base = slow part, env = RF amplitude (null when there is no RF)
@@ -207,7 +214,7 @@ if (typeof module !== 'undefined') module.exports = root.Model;
 // Draws the simplified schematic for either board as SVG. Probe points carry data-node.
 (function (root) {
 'use strict';
-function schematic(board) {
+function schematic(board, load) {
   const A = board === 'MK20A', o = [], pts = [];
   const L = (...p) => { let d = 'M' + p[0] + ' ' + p[1]; for (let i = 2; i < p.length; i += 2) d += 'L' + p[i] + ' ' + p[i + 1]; o.push(`<path class="w" d="${d}"/>`); };
   const T = (x, y, s, a = 'middle', c = 't') => o.push(`<text class="${c}" x="${x}" y="${y}" text-anchor="${a}">${s}</text>`);
@@ -272,6 +279,15 @@ function schematic(board) {
   const drv = (y, x0, r1, c1, r2, c2, pin, s) => { L(x0, y, 815, y); RH(835, y, r1, '511'); CH(880, y, c1, '10 uF'); L(855, y, 860, y); L(900, y, 1040, y); dot(918, y); RV(918, y, r2, '1k'); gnd(918, y + 40); dot(968, y); CV(968, y, c2, '0.01 uF'); gnd(968, y + 40); T(1036, y - 5, pin, 'end', 'n'); T(1052, y + 4, s, 'start', 'r'); };
   drv(390, 795, 'R16', 'C17', 'R17', 'C18', '1', d('+ OUT', 'OUT+')); drv(563, 798, 'R27', 'C22', 'R28', 'C21', '2', d('- OUT', 'OUT-'));
   o.push('<rect class="p" x="1040" y="360" width="62" height="368" fill-opacity="0"/>'); T(1071, 352, 'J2', 'middle', 'r');
+  const loaded = !!load && load.type !== 'open';
+  if (loaded) {
+    T(1112, 372, 'Load (not on this board)', 'start', 'v'); L(1102, 390, 1142, 390, 1142, 456); L(1102, 563, 1142, 563, 1142, 496);
+    if (load.type === 'res') RV(1142, 456, '600', 'ohms');
+    else {
+      LV(1142, 456, '', ''); o.push('<path class="w" d="M1154 456v40M1158 456v40M1170 456v4a4 4 0 0 0 0 8a4 4 0 0 0 0 8a4 4 0 0 0 0 8a4 4 0 0 0 0 8v4"/>');
+      L(1170, 456, 1170, 436, 1212, 436, 1212, 456); L(1170, 496, 1170, 516, 1212, 516, 1212, 496); RV(1212, 456, '600', 'ohms'); T(1180, 582, `600 ohm transformer, ${load.henries} H`, 'middle', 'v');
+    }
+  }
   // ---- Row 3: chop clock, y = 690
   const y3 = 690; o.push('<rect class="p" x="70" y="640" width="96" height="92"/>'); T(118, 662, 'U4', 'middle', 'r'); T(118, 676, 'TLC555', 'middle', 'v'); T(76, y3 + 4, '2, 6', 'start', 'n'); T(160, y3 + 4, '3', 'end', 'n'); T(118, 652 - 19, '+8.2 V', 'middle', 'pw');
   L(70, y3, 40, y3, 40, 778, 98, 778); dot(40, y3 + 20); CV(22, y3 + 20, '', ''); L(22, y3 + 20, 40, y3 + 20); gnd(22, y3 + 60); T(4, 790, 'C5', 'start', 'r'); T(4, 802, '3300 pF', 'start', 'v');
@@ -291,7 +307,7 @@ function schematic(board) {
   if (A) { P('U16', 380, 748); P('U14', 362, y3); } else { P('D3', 440, 748, 0, -14); P('V5', 1012, 204, 0, 22, 'TP12'); }
   P('V15', 970, 100, 0, 22); P('V82', 1072, 100, 8, 22, d('', 'TP13')); P('Q1E', 468, 82, -14, -12);
   const probes = pts.map(p => `<g class="probe" data-node="${p.id}" tabindex="0" role="button" aria-label="Probe ${Model.nodeName(p.id, board)}"><title>${Model.nodeName(p.id, board)}</title><circle class="hit" cx="${p.x}" cy="${p.y}" r="13"/><circle class="pt" cx="${p.x}" cy="${p.y}" r="5.500"/>${p.s ? `<text class="tp" x="${p.x + p.dx}" y="${p.y + p.dy}" text-anchor="middle">${p.s}</text>` : ''}</g>`).join('');
-  return { svg: o.join('') + probes, pts, w: 1120, h: 825 };
+  return { svg: o.join('') + probes, pts, w: loaded ? 1265 : 1120, h: 825 };
 }
 const CSS = `text{font-family:Segoe UI,Arial,sans-serif;fill:#1c2733}.t,.r{font-size:12px;font-weight:600}.v{font-size:11px;fill:#4a5866}.n{font-size:10px;fill:#4a5866}.h{font-size:16px;font-weight:600}.pw{font-size:11px;font-weight:600;fill:#9a3412}.w{fill:none;stroke:#26323f;stroke-width:1.5}.p{fill:#fff;stroke:#26323f;stroke-width:1.5}.f{fill:#26323f;stroke:none}.j{fill:#26323f}.tag{fill:#eef3f8;stroke:#26323f;stroke-width:1.2}.off{opacity:.35}.hit{fill:transparent}.pt{fill:#fff;stroke:#1d5fa8;stroke-width:2}.tp{font-size:11px;font-weight:600;fill:#1d5fa8}.jpon{display:none}.jp1 .jpon{display:inline}`;
 root.Schematic = { schematic, CSS };
@@ -305,7 +321,10 @@ const seq = (a, b) => { const r = []; for (let e = a; e <= b; e++) for (const m 
 const TD = seq(-9, -2).filter(x => x <= 0.01), VD = seq(-2, 0);
 const eng = (v, u, d = 3) => { if (v == null || !isFinite(v)) return '-'; const a = Math.abs(v); if (a < 1e-12) return '0 ' + u; const p = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'u'], [1e-9, 'n']]; const [k, s] = p.find(q => a >= q[0] * .9995) || p[5]; return +(v / k).toPrecision(d) + ' ' + s + u; };
 const S = { board: 'MK20B', act: 0, run: false, td: 5e-5, trig: { src: 'SYNC', edge: 1, lev: 4, pos: 1 }, bw: false, curs: false, cur: { t: [2, 4], v: [2, -2], ch: 0 }, ovl: 1,
-  gen: { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 }, jp: { a3: false, a6: false, a12: false, jp1: false }, ch: [], math: { on: false, a: 0, b: 1, op: '-', vd: .5, pos: 0 } };
+  gen: { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 }, jp: { a3: false, a6: false, a12: false, jp1: false }, ch: [], math: { on: false, a: 0, b: 1, op: '-', vd: .5, pos: 0 }, load: { type: 'open', henries: 1 } };
+// the load is what is plugged into J2, so choosing another setup does not change it
+const loadVal = () => ({ ohms: S.load.type === 'open' ? 0 : 600, henries: S.load.type === 'xfmr' ? S.load.henries : 0 });
+const loadText = () => S.load.type === 'open' ? 'Nothing connected to J2.' : S.load.type === 'res' ? 'OUT+ to OUT- load: 600 ohm resistor.' : `OUT+ to OUT- load: 600 ohm transformer, ${S.load.henries} H.`;
 const mk = (node, vd, cpl, pos, on = true) => ({ node, vd, cpl, pos, on });
 const T20 = { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 };
 const QUICK = [
@@ -339,7 +358,7 @@ const active = () => S.ch.filter(c => c.on).concat(mathSrc());
 const traces = () => S.ch.map((c, k) => [c, k]).filter(t => t[0].on).concat(S.math.on ? [[{ node: 'MATH', vd: S.math.vd, pos: S.math.pos, cpl: '', on: true }, 4]] : []);
 function mathWave(get) { const [a, b] = mathSrc(), x = get(a.node), y = get(b.node), p = offs(a), q = offs(b), g = S.math.op === '-' ? -1 : 1; return x.map((v, i) => v - p + g * (y[i] - q)); }
 // ---- acquisition
-function rebuild() { det = new Detector(S.board, S.gen, S.jp); means = {}; }
+function rebuild() { det = new Detector(S.board, S.gen, S.jp, loadVal()); means = {}; }
 function meanOf(id) { if (!(id in means)) { const need = [...new Set(S.ch.map(c => c.node))].filter(n => !(n in means)); if (!need.includes(id)) need.push(id); const r = det.record(need, 0, 1 / 30, 12000); r.ch.forEach(c => means[c.id] = c.base.reduce((a, b) => a + b, 0) / r.n); } return means[id]; }
 const bwf = () => S.bw ? 1 / Math.sqrt(1 + (S.gen.mhz / 20) ** 2) : 1;
 const offs = c => c.cpl === 'AC' ? meanOf(c.node) : 0;
@@ -419,19 +438,19 @@ function picture() {
     let y = top + PH + 50; on.forEach(([c, k]) => { const m = measure(c), col = COL[th][k]; g.strokeStyle = col; g.lineWidth = 5; g.beginPath(); g.moveTo(M, y - 9); g.lineTo(M + 60, y - 9); g.stroke(); g.setLineDash([]); text(`${k < 4 ? `CH${k + 1}: ${nodeName(c.node, S.board)}. ${eng(c.vd, 'V')}/div, ${c.cpl} coupled.` : `Math: ${S.math.a === S.math.b || S.ch[S.math.a].on && S.ch[S.math.b].on ? mathName() : `${nodeName(S.ch[S.math.a].node, S.board)}, ${S.math.op === '-' ? 'minus' : 'plus'} ${nodeName(S.ch[S.math.b].node, S.board)}`}. ${eng(c.vd, 'V')}/div.`} ${m ? eng(m.pp, 'V') + ' p-p' : ''}`, M + 76, y, 27, 400); y += 40; });
     const G = S.gen, md = [G.m90 && G.m90 + '% 90 Hz', G.m150 && G.m150 + '% 150 Hz'].filter(Boolean).join(' and '), at = (S.jp.a3 ? 3 : 0) + (S.jp.a6 ? 6 : 0) + (S.jp.a12 ? 12 : 0);
     text(`Sweep: ${eng(S.td, 's')}/div.  RF input: ${G.on ? `${G.dbm} dBm, ${G.mhz} MHz, ${md ? md + ' AM' : 'no modulation'}` : 'off'}.  Attenuator: ${at} dB.${S.jp.jp1 ? '  Audio gain jumper fitted.' : ''}${S.bw ? '  20 MHz bandwidth limit.' : ''}`, M, y, 27); y += 38;
-    if (S.curs) { text(curText(), M, y, 27); y += 36; } text(`Simulated waveform, ${S.board} integral detector.`, M, y, 24, 400, dark ? '#9fb0bf' : '#555');
+    if (S.curs) { text(curText(), M, y, 27); y += 36; } text(`Simulated waveform, ${S.board} integral detector. ${loadText()}`, M, y, 24, 400, dark ? '#9fb0bf' : '#555');
   } return cv;
 }
 const say = s => { $('msg').textContent = s; clearTimeout(say.t); say.t = setTimeout(() => $('msg').textContent = '', 6000); };
 function save(cv, name) { cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('Saved to your Downloads folder as ' + name); }); }
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 function schemPicture(done) {
-  const th = $('fstyle').value, sc = Schematic.schematic(S.board), svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sc.w * 2.5}" height="${sc.h * 2.5}" viewBox="0 0 ${sc.w} ${sc.h}" class="${S.jp.jp1 ? 'jp1' : ''}"><style>${Schematic.CSS}</style><rect width="100%" height="100%" fill="#fff"/>${sc.svg}${flags(sc, th === 'screen' ? 'print' : th)}</svg>`;
+  const th = $('fstyle').value, sc = Schematic.schematic(S.board, S.load), svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sc.w * 2.5}" height="${sc.h * 2.5}" viewBox="0 0 ${sc.w} ${sc.h}" class="${S.jp.jp1 ? 'jp1' : ''}"><style>${Schematic.CSS}</style><rect width="100%" height="100%" fill="#fff"/>${sc.svg}${flags(sc, th === 'screen' ? 'print' : th)}</svg>`;
   const im = new Image(); im.onload = () => { const cv = document.createElement('canvas'); cv.width = sc.w * 2.5; cv.height = sc.h * 2.5; cv.getContext('2d').drawImage(im, 0, 0); done(cv); }; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 // ---- schematic and controls
 function flags(sc, th) { const seen = {}; const used = active(); return S.ch.map((c, k) => { if (!used.includes(c)) return ''; const p = sc.pts.find(q => q.id === c.node); if (!p) return ''; const n = seen[c.node] = (seen[c.node] || 0) + 1, x = p.x + 8 + (n - 1) * 36, y = p.y + 13; return `<g pointer-events="none"><circle cx="${p.x}" cy="${p.y}" r="5.5" fill="${COL[th][k]}"/><path d="M${p.x} ${p.y}L${x} ${y + 3}" stroke="${COL[th][k]}" stroke-width="2"/><rect x="${x}" y="${y - 4}" width="33" height="16" rx="3" fill="${COL[th][k]}"/><text x="${x + 16.5}" y="${y + 8}" text-anchor="middle" style="font-size:11px;font-weight:600;fill:#fff">CH${k + 1}</text></g>`; }).join(''); }
-function drawSchem() { const sc = Schematic.schematic(S.board), v = $('svg'); v.setAttribute('viewBox', `0 0 ${sc.w} ${sc.h}`); v.setAttribute('class', S.jp.jp1 ? 'jp1' : ''); v.innerHTML = `<style>${Schematic.CSS}</style>` + sc.svg + flags(sc, 'print'); }
+function drawSchem() { const sc = Schematic.schematic(S.board, S.load), v = $('svg'); v.setAttribute('viewBox', `0 0 ${sc.w} ${sc.h}`); v.setAttribute('class', S.jp.jp1 ? 'jp1' : ''); v.innerHTML = `<style>${Schematic.CSS}</style>` + sc.svg + flags(sc, 'print'); }
 const opts = (l, f, v) => l.map(x => `<option value="${x}"${x === v ? ' selected' : ''}>${f(x)}</option>`).join('');
 const nodeList = () => Object.keys(NODES).filter(n => !NODES[n].only || NODES[n].only === S.board);
 function mathRow() {
@@ -441,6 +460,7 @@ function mathRow() {
 function sync() {
   document.querySelectorAll('[data-board]').forEach(b => { b.classList.toggle('on', b.dataset.board === S.board); b.setAttribute('aria-pressed', b.dataset.board === S.board); });
   $('g_on').checked = S.gen.on; for (const k of ['dbm', 'mhz', 'm90', 'm150']) $('g_' + k).value = S.gen[k]; for (const k of ['a3', 'a6', 'a12', 'jp1']) $(k).checked = S.jp[k];
+  $('ltype').value = S.load.type; $('lh').value = S.load.henries; $('lhbox').hidden = S.load.type !== 'xfmr';
   $('jpname').textContent = `Audio gain (${S.board === 'MK20A' ? 'E2-E3' : 'JP1'})`; $('tdiv').innerHTML = opts(TD, x => eng(x, 's'), S.td); $('ovl').value = S.ovl; $('tsrc').value = S.trig.src; $('tedge').value = S.trig.edge; $('tlev').value = S.trig.lev; $('tpos').value = S.trig.pos; $('bwl').checked = S.bw; $('curs').checked = S.curs;
   $('tlev').disabled = !S.trig.src.startsWith('CH'); $('run').textContent = S.run ? 'Stop' : 'Run'; $('actname').textContent = 'CH' + (S.act + 1);
   $('chs').tBodies[0].innerHTML = S.ch.map((c, k) => `<tr data-k="${k}" class="${k === S.act ? 'act' : ''}"><td><button class="chb ${c.on ? '' : 'off'}" style="background:${COL.print[k]}" data-f="on" aria-pressed="${k === S.act}" title="Select CH${k + 1}">CH${k + 1}</button></td><td><input type="checkbox" data-f="show" ${c.on ? 'checked' : ''} aria-label="Show CH${k + 1}"></td><td><select data-f="node" aria-label="CH${k + 1} test point">${opts(nodeList(), n => nodeName(n, S.board), c.node)}</select></td><td><select data-f="vd" aria-label="CH${k + 1} volts per division">${opts(VD, x => eng(x, 'V'), c.vd)}</select></td><td><select data-f="cpl" aria-label="CH${k + 1} coupling">${opts(['DC', 'AC'], x => x, c.cpl)}</select></td><td><input type="range" data-f="pos" min="-4" max="4" step="0.1" value="${c.pos}" aria-label="CH${k + 1} position"></td></tr>`).join('') + mathRow();
@@ -476,6 +496,8 @@ $('chs').addEventListener('change', e => {
   const f = e.target.dataset.f, k = +e.target.closest('tr').dataset.k; if (!f || f === 'pos') return; S.act = k; S.ch[k][f] = f === 'vd' ? +e.target.value : e.target.value; if (f === 'node') S.ch[k].on = true; sync(); change(); });
 $('chs').addEventListener('input', e => { if (e.target.dataset.m === 'pos') { S.math.pos = +e.target.value; paint(); } if (e.target.dataset.f === 'pos') { S.ch[+e.target.closest('tr').dataset.k].pos = +e.target.value; paint(); } });
 for (const k of ['dbm', 'mhz', 'm90', 'm150']) $('g_' + k).onchange = e => { const i = e.target, v = Math.min(+i.max, Math.max(+i.min, +i.value || 0)); S.gen[k] = v; if (S.gen.m90 + S.gen.m150 > 100) S.gen[k] = 100 - (k === 'm90' ? S.gen.m150 : S.gen.m90); i.value = S.gen[k]; change(); };
+$('ltype').onchange = e => { S.load.type = e.target.value; sync(); change(); };
+$('lh').onchange = e => { S.load.henries = Math.min(5, Math.max(.02, +e.target.value || 1)); sync(); change(); };
 $('g_on').onchange = e => { S.gen.on = e.target.checked; change(); }; for (const k of ['a3', 'a6', 'a12', 'jp1']) $(k).onchange = e => { S.jp[k] = e.target.checked; change(); };
 const setT = i => { S.td = TD[Math.max(0, Math.min(TD.length - 1, i))]; sync(); change(); }; $('tdiv').onchange = e => setT(TD.indexOf(+e.target.value)); $('tdn').onclick = () => setT(TD.indexOf(S.td) - 1); $('tup').onclick = () => setT(TD.indexOf(S.td) + 1);
 $('tsrc').onchange = e => { S.trig.src = e.target.value; sync(); change(); }; $('tedge').onchange = e => { S.trig.edge = +e.target.value; change(); }; $('tlev').onchange = e => { S.trig.lev = +e.target.value || 0; change(); }; $('tpos').oninput = e => { S.trig.pos = +e.target.value; change(); };
