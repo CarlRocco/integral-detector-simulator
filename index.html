@@ -15,7 +15,7 @@ section{display:flex;flex-direction:column;gap:10px;min-width:0}.panel{backgroun
 .probe{cursor:pointer}.probe:hover .pt,.probe:focus .pt{fill:#1d5fa8}.probe:focus{outline:none}
 #scope{padding:0;overflow:hidden;background:#0d141b}#cv{display:block;width:100%;aspect-ratio:10/8.100}
 #meas{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 14px;padding:8px 12px;color:#dce5ee;font-variant-numeric:tabular-nums;font-size:13px}#meas b{font-weight:600}
-table{width:100%;border-collapse:collapse}th{text-align:left;font-weight:600;font-size:13px;color:var(--mute)}td,th{padding:3px 6px 3px 0}td select{max-width:100%}td:nth-child(2) select{width:100%}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-weight:600;font-size:13px;color:var(--mute)}td,th{padding:3px 6px 3px 0}td select{max-width:100%}td [data-f=node]{width:100%}
 tr.act{background:#eaf1f9}.chb{min-width:52px;color:#fff;border:0;font-weight:600}.chb.off{background:#fff!important;color:var(--mute);border:1px solid #9fabb7}
 #read{flex-basis:100%;color:var(--mute);font-variant-numeric:tabular-nums}#read b{color:var(--ink)}#msg{color:var(--mute)}
 dialog{max-width:620px;border:1px solid var(--line);border-radius:8px;padding:18px 22px}dialog::backdrop{background:#0006}dialog ul{margin:4px 0;padding-left:20px}
@@ -49,7 +49,7 @@ dialog{max-width:620px;border:1px solid var(--line);border-radius:8px;padding:18
    <label>Level <span><input type="number" id="tlev" step="0.05" value="4"> V</span></label>
    <label>Position <input type="range" id="tpos" min="0" max="10" step="0.5" value="1"></label>
    <label class="ck"><input type="checkbox" id="bwl"> 20 MHz limit</label></div>
-  <table id="chs"><thead><tr><th></th><th>Test point</th><th>Volts/div</th><th>Coupling</th><th>Position</th></tr></thead><tbody></tbody></table>
+  <table id="chs"><thead><tr><th></th><th>On</th><th>Test point</th><th>Volts/div</th><th>Coupling</th><th>Position</th></tr></thead><tbody></tbody></table>
  </div>
  <div class="panel" id="pic"><h2>Pictures for the book</h2>
   <div class="row"><label class="wide">Figure title <input type="text" id="ftitle" placeholder="Optional, for example: Figure 6-12. Detected audio at TP8"></label></div>
@@ -300,12 +300,12 @@ root.Schematic = { schematic, CSS };
 (function () {
 'use strict';
 const { Detector, NODES, TCH, nodeName } = Model, $ = id => document.getElementById(id);
-const COL = { screen: ['#6db6ff', '#ff9f5a', '#6fe08a', '#d6a4ff'], print: ['#0b5cad', '#c2410c', '#15803d', '#7e22ce'], gray: ['#000', '#000', '#000', '#000'] };
+const COL = { screen: ['#6db6ff', '#ff9f5a', '#6fe08a', '#d6a4ff', '#ffe066'], print: ['#0b5cad', '#c2410c', '#15803d', '#7e22ce', '#a16207'], gray: ['#000', '#000', '#000', '#000', '#000'] };
 const seq = (a, b) => { const r = []; for (let e = a; e <= b; e++) for (const m of [1, 2, 5]) r.push(+(m * 10 ** e).toPrecision(1)); return r; };
 const TD = seq(-9, -2).filter(x => x <= 0.01), VD = seq(-2, 0);
 const eng = (v, u, d = 3) => { if (v == null || !isFinite(v)) return '-'; const a = Math.abs(v); if (a < 1e-12) return '0 ' + u; const p = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'u'], [1e-9, 'n']]; const [k, s] = p.find(q => a >= q[0] * .9995) || p[5]; return +(v / k).toPrecision(d) + ' ' + s + u; };
 const S = { board: 'MK20B', act: 0, run: false, td: 5e-5, trig: { src: 'SYNC', edge: 1, lev: 4, pos: 1 }, bw: false, curs: false, cur: { t: [2, 4], v: [2, -2], ch: 0 }, ovl: 1,
-  gen: { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 }, jp: { a3: false, a6: false, a12: false, jp1: false }, ch: [] };
+  gen: { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 }, jp: { a3: false, a6: false, a12: false, jp1: false }, ch: [], math: { on: false, a: 0, b: 1, op: '-', vd: .5, pos: 0 } };
 const mk = (node, vd, cpl, pos, on = true) => ({ node, vd, cpl, pos, on });
 const T20 = { on: true, dbm: -3, mhz: 110, m90: 0, m150: 40 };
 const QUICK = [
@@ -315,6 +315,7 @@ const QUICK = [
   ['Detected audio, chop detail', () => ({ td: 5e-5, trig: ['SYNC', 1, 4, 1], ovl: 32, ch: [mk('SYNC', 5, 'DC', 2), mk('TP8', .2, 'AC', -1.5)] })],
   ['Audio chain', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], ch: [mk('TP8', .5, 'AC', 2.5), mk('TP9', 1, 'AC', 0), mk('OUTP', .5, 'AC', -2.5)] })],
   ['Balanced outputs', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], ch: [mk('OUTP', .5, 'DC', 2), mk('OUTM', .5, 'DC', -2)] })],
+  ['Balanced outputs, differential', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], math: { a: 0, b: 1, op: '-', vd: 1, pos: -2.5 }, ch: [mk('OUTP', .5, 'DC', 2.8), mk('OUTM', .5, 'DC', .2)] })],
   ['RF carrier', () => ({ td: 5e-9, trig: ['CH1', 1, 0, 5], ch: [mk('J1', .1, 'DC', 0)] })],
   ['Localizer, on course (20% / 20%)', () => ({ td: 5e-3, gen: { on: true, dbm: -3, mhz: 110, m90: 20, m150: 20 }, trig: ['MOD', 1, 0, 1], ch: [mk('J1', .5, 'AC', 2), mk('OUTP', .5, 'DC', -2)] })],
   ['Glide slope, on path (40% / 40%)', () => ({ td: 5e-3, gen: { on: true, dbm: -3, mhz: 332, m90: 40, m150: 40 }, trig: ['MOD', 1, 0, 1], ch: [mk('J1', .5, 'AC', 2), mk('OUTP', .5, 'DC', -2)] })]
@@ -326,8 +327,17 @@ function quick(i) {
   const q = QUICK[i][1](S.board); S.td = q.td; S.ovl = q.ovl || 1; S.gen = { ...(q.gen || T20) }; S.jp = { a3: false, a6: false, a12: false, jp1: false }; S.bw = false;
   S.trig = { src: q.trig[0], edge: q.trig[1], lev: q.trig[2], pos: q.trig[3] };
   S.ch = q.ch.concat([mk('TP8', .5, 'AC', 0, false), mk('OUTP', .5, 'DC', 0, false), mk('SYNC', 5, 'DC', 0, false)]).slice(0, 4); while (S.ch.length < 4) S.ch.push(mk('J1', .5, 'AC', 0, false));
+  S.math = { on: !!q.math, a: 0, b: 1, op: '-', vd: .5, pos: 0, ...q.math };
   S.act = 0; sync(); change();
 }
+// ---- math trace: the sum or difference of two channels, taken after coupling as on a real scope.
+// A source channel still works while its own trace is hidden.
+const mathSrc = () => S.math.on ? [S.ch[S.math.a], S.ch[S.math.b]] : [];
+const mathName = () => `CH${S.math.a + 1} ${S.math.op === '-' ? 'minus' : 'plus'} CH${S.math.b + 1}`;
+const mathRF = () => mathSrc().some(c => NODES[c.node].env);
+const active = () => S.ch.filter(c => c.on).concat(mathSrc());
+const traces = () => S.ch.map((c, k) => [c, k]).filter(t => t[0].on).concat(S.math.on ? [[{ node: 'MATH', vd: S.math.vd, pos: S.math.pos, cpl: '', on: true }, 4]] : []);
+function mathWave(get) { const [a, b] = mathSrc(), x = get(a.node), y = get(b.node), p = offs(a), q = offs(b), g = S.math.op === '-' ? -1 : 1; return x.map((v, i) => v - p + g * (y[i] - q)); }
 // ---- acquisition
 function rebuild() { det = new Detector(S.board, S.gen, S.jp); means = {}; }
 function meanOf(id) { if (!(id in means)) { const need = [...new Set(S.ch.map(c => c.node))].filter(n => !(n in means)); if (!need.includes(id)) need.push(id); const r = det.record(need, 0, 1 / 30, 12000); r.ch.forEach(c => means[c.id] = c.base.reduce((a, b) => a + b, 0) / r.n); } return means[id]; }
@@ -350,10 +360,11 @@ function findTrigger(t0, win) {
   return r.ok ? r : { t: t0, ok: false };
 }
 function acquire() {
-  const win = S.td * 10, on = S.ch.filter(c => c.on); if (!on.length) { frames = []; return; }
+  const win = S.td * 10, on = active(); if (!on.length) { frames = []; return; }
   tNow += win + 0.0237137; if (tNow > 40) tNow -= 40;
   const tr = findTrigger(tNow, win), tA = tr.t - S.trig.pos * S.td, n = win < 1e-6 ? 4001 : 4000;
   const r = det.record([...new Set(on.map(c => c.node))], tA, tA + win, n); r.ch.forEach(c => r[c.id] = c); r.mhz = S.gen.mhz;
+  if (S.math.on && !mathRF()) r.MATH = { base: mathWave(id => r[id].base), env: null };
   trigState = tr.ok ? 'Triggered' : 'Auto (no trigger)';
   frames.push(r); while (frames.length > S.ovl) frames.shift();
 }
@@ -364,8 +375,8 @@ function drawScope(g, X, Y, W, H, th, lw) {
   for (let i = 1; i < D; i++) { g.moveTo(i * dx, 0); g.lineTo(i * dx, H); } for (let i = 1; i < R; i++) { g.moveTo(0, i * dy); g.lineTo(W, i * dy); } g.stroke();
   g.strokeStyle = dark ? '#5d7183' : '#8a96a2'; g.beginPath(); for (let i = 0; i <= D * 5; i++) { g.moveTo(i * dx / 5, H / 2 - lw * 2.5); g.lineTo(i * dx / 5, H / 2 + lw * 2.5); } for (let i = 0; i <= R * 5; i++) { g.moveTo(W / 2 - lw * 2.5, i * dy / 5); g.lineTo(W / 2 + lw * 2.5, i * dy / 5); } g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke();
   const cols = Math.round(W / Math.max(1, lw * .6));
-  S.ch.forEach((c, k) => {
-    if (!c.on) return; const col = COL[th][k], off = offs(c), y = v => H / 2 - (c.pos + (v - off) / c.vd) * dy, multi = frames.length > 1;
+  traces().forEach(([c, k]) => {
+    const col = COL[th][k], off = offs(c), y = v => H / 2 - (c.pos + (v - off) / c.vd) * dy, multi = frames.length > 1;
     frames.forEach(r => {
       const o = r[c.node]; if (!o) return; const cyc = r.mhz * 1e6 * (r.tB - r.tA), fill = o.env && cyc > 250, w = 2 * Math.PI * r.mhz * 1e6, bf = bwf();
       g.strokeStyle = g.fillStyle = col; g.lineWidth = lw * 1.6; g.lineJoin = 'round'; g.setLineDash([]);
@@ -380,7 +391,7 @@ function drawScope(g, X, Y, W, H, th, lw) {
       g.globalAlpha = 1; g.setLineDash([]);
     });
   });
-  S.ch.forEach((c, k) => { if (!c.on) return; const yy = Math.max(9 * lw, Math.min(H - 9 * lw, H / 2 - c.pos * dy)); g.fillStyle = COL[th][k]; g.beginPath(); g.moveTo(0, yy - 8 * lw); g.lineTo(16 * lw, yy - 8 * lw); g.lineTo(23 * lw, yy); g.lineTo(16 * lw, yy + 8 * lw); g.lineTo(0, yy + 8 * lw); g.fill(); g.fillStyle = dark ? '#0d141b' : '#fff'; g.font = `600 ${12 * lw}px "Segoe UI",Arial`; g.textAlign = 'center'; g.fillText(k + 1, 9 * lw, yy + 4.3 * lw); });
+  traces().forEach(([c, k]) => { const yy = Math.max(9 * lw, Math.min(H - 9 * lw, H / 2 - c.pos * dy)); g.fillStyle = COL[th][k]; g.beginPath(); g.moveTo(0, yy - 8 * lw); g.lineTo(16 * lw, yy - 8 * lw); g.lineTo(23 * lw, yy); g.lineTo(16 * lw, yy + 8 * lw); g.lineTo(0, yy + 8 * lw); g.fill(); g.fillStyle = dark ? '#0d141b' : '#fff'; g.font = `600 ${12 * lw}px "Segoe UI",Arial`; g.textAlign = 'center'; g.fillText(k < 4 ? k + 1 : 'M', 9 * lw, yy + 4.3 * lw); });
   const tx = S.trig.pos * dx; g.fillStyle = dark ? '#dce5ee' : '#26323f'; g.beginPath(); g.moveTo(tx - 6 * lw, 0); g.lineTo(tx + 6 * lw, 0); g.lineTo(tx, 9 * lw); g.fill();
   if (S.curs) { g.strokeStyle = dark ? '#dce5ee' : '#26323f'; g.lineWidth = lw; g.setLineDash([6 * lw, 4 * lw]); g.beginPath(); S.cur.t.forEach(t => { g.moveTo(t * dx, 0); g.lineTo(t * dx, H); }); S.cur.v.forEach(v => { g.moveTo(0, H / 2 - v * dy); g.lineTo(W, H / 2 - v * dy); }); g.stroke(); g.setLineDash([]); }
   g.restore(); g.strokeStyle = dark ? '#5d7183' : '#26323f'; g.lineWidth = lw; g.strokeRect(X, Y, W, H);
@@ -388,24 +399,24 @@ function drawScope(g, X, Y, W, H, th, lw) {
 function measure(c) {
   const r = frames[frames.length - 1], o = r && r[c.node]; if (!o) return null; const e = o.env, bf = bwf(); let a = 1 / 0, b = -1 / 0, m = 0;
   for (let i = 0; i < r.n; i++) { const v = o.base[i], q = e ? e[i] * bf : 0; a = Math.min(a, v - q); b = Math.max(b, v + q); m += v / r.n; }
-  let f = null; if (e) f = S.gen.on ? S.gen.mhz * 1e6 : null; else if (b - a > .01) { const lo = a + (b - a) * .4, hi = a + (b - a) * .6; let st = o.base[0] > (a + b) / 2, t = []; for (let i = 1; i < r.n; i++) { if (!st && o.base[i] > hi) { st = true; t.push(i); } else if (st && o.base[i] < lo) st = false; } if (t.length > 1) f = (t.length - 1) / ((t[t.length - 1] - t[0]) * r.h); }
+  let f = null; if (e) f = S.gen.on ? S.gen.mhz * 1e6 : null; else if (b - a > .01 && r.tB - r.tA >= 2 * TCH) f = 1 / TCH; // every non-RF signal here repeats at the chop rate
   return { pp: b - a, dc: m, f };
 }
-const curText = () => { const c = S.ch[S.cur.ch = S.act], dt = Math.abs(S.cur.t[1] - S.cur.t[0]) * S.td, dv = Math.abs(S.cur.v[0] - S.cur.v[1]) * c.vd; return `Cursors: ${eng(dt, 's')} (${eng(dt ? 1 / dt : NaN, 'Hz')}), ${eng(dv, 'V')} on CH${S.act + 1}`; };
+const curText = () => { const m = S.math.on && !S.ch[S.act].on, c = m ? S.math : S.ch[S.act], dt = Math.abs(S.cur.t[1] - S.cur.t[0]) * S.td, dv = Math.abs(S.cur.v[0] - S.cur.v[1]) * c.vd; return `Cursors: ${eng(dt, 's')} (${eng(dt ? 1 / dt : NaN, 'Hz')}), ${eng(dv, 'V')} on ${m ? 'Math' : 'CH' + (S.act + 1)}`; };
 function paint() {
   const cv = $('cv'), dpr = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr); if (!w) return; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   drawScope(cv.getContext('2d'), 0, 0, w, h, 'screen', dpr);
-  $('meas').innerHTML = S.ch.map((c, k) => { if (!c.on) return ''; const m = measure(c); return `<div><b style="color:${COL.screen[k]}">CH${k + 1}</b> ${eng(c.vd, 'V')}/div ${c.cpl}<br>${m ? `${eng(m.pp, 'V')} p-p<br>${eng(m.dc, 'V')} average<br>${NODES[c.node].env ? 'RF ' : ''}${eng(m.f, 'Hz')}` : ''}</div>`; }).join('') + `<div><b>${eng(S.td, 's')}/div</b><br>${trigState}${S.curs ? '<br>' + curText() : ''}</div>`;
+  $('meas').innerHTML = traces().map(([c, k]) => { const m = measure(c); return `<div><b style="color:${COL.screen[k]}">${k < 4 ? 'CH' + (k + 1) : mathName()}</b> ${eng(c.vd, 'V')}/div ${c.cpl}<br>${m ? `${eng(m.pp, 'V')} p-p<br>${eng(m.dc, 'V')} average<br>${k < 4 && NODES[c.node].env ? 'RF ' : ''}${eng(m.f, 'Hz')}` : k > 3 ? 'Not available for RF test points' : ''}</div>`; }).join('') + `<div><b>${eng(S.td, 's')}/div</b><br>${trigState}${S.curs ? '<br>' + curText() : ''}</div>`;
 }
 // ---- pictures
 function picture() {
-  const th = $('fstyle').value, title = $('ftitle').value.trim(), cap = $('fcap').checked, W = 1600, M = 40, dark = th === 'screen', on = S.ch.map((c, k) => [c, k]).filter(x => x[0].on);
+  const th = $('fstyle').value, title = $('ftitle').value.trim(), cap = $('fcap').checked, W = 1600, M = 40, dark = th === 'screen', on = traces();
   const cv = document.createElement('canvas'), g = cv.getContext('2d'); const PH = 1080, top = title ? 100 : M, extra = cap ? 56 + on.length * 40 + 82 + (S.curs ? 36 : 0) : 0;
   cv.width = W; cv.height = top + PH + M + extra; g.fillStyle = dark ? '#0d141b' : '#fff'; g.fillRect(0, 0, W, cv.height); const ink = dark ? '#dce5ee' : '#111';
   const text = (s, x, y, size, weight = 400, color = ink) => { g.fillStyle = color; g.font = `${weight} ${size}px "Segoe UI",Arial`; g.textAlign = 'left'; const mx = W - M - x, tw = g.measureText(s).width; if (tw > mx) g.font = `${weight} ${size * mx / tw}px "Segoe UI",Arial`; g.fillText(s, x, y); };
   if (title) text(title, M, 64, 34, 600); drawScope(g, M, top, W - 2 * M, PH, th, 2);
   if (cap) {
-    let y = top + PH + 50; on.forEach(([c, k]) => { const m = measure(c), col = COL[th][k]; g.strokeStyle = col; g.lineWidth = 5; g.beginPath(); g.moveTo(M, y - 9); g.lineTo(M + 60, y - 9); g.stroke(); g.setLineDash([]); text(`CH${k + 1}: ${nodeName(c.node, S.board)}. ${eng(c.vd, 'V')}/div, ${c.cpl} coupled. ${m ? eng(m.pp, 'V') + ' p-p' : ''}`, M + 76, y, 27, 400); y += 40; });
+    let y = top + PH + 50; on.forEach(([c, k]) => { const m = measure(c), col = COL[th][k]; g.strokeStyle = col; g.lineWidth = 5; g.beginPath(); g.moveTo(M, y - 9); g.lineTo(M + 60, y - 9); g.stroke(); g.setLineDash([]); text(`${k < 4 ? `CH${k + 1}: ${nodeName(c.node, S.board)}. ${eng(c.vd, 'V')}/div, ${c.cpl} coupled.` : `Math: ${S.math.a === S.math.b || S.ch[S.math.a].on && S.ch[S.math.b].on ? mathName() : `${nodeName(S.ch[S.math.a].node, S.board)}, ${S.math.op === '-' ? 'minus' : 'plus'} ${nodeName(S.ch[S.math.b].node, S.board)}`}. ${eng(c.vd, 'V')}/div.`} ${m ? eng(m.pp, 'V') + ' p-p' : ''}`, M + 76, y, 27, 400); y += 40; });
     const G = S.gen, md = [G.m90 && G.m90 + '% 90 Hz', G.m150 && G.m150 + '% 150 Hz'].filter(Boolean).join(' and '), at = (S.jp.a3 ? 3 : 0) + (S.jp.a6 ? 6 : 0) + (S.jp.a12 ? 12 : 0);
     text(`Sweep: ${eng(S.td, 's')}/div.  RF input: ${G.on ? `${G.dbm} dBm, ${G.mhz} MHz, ${md ? md + ' AM' : 'no modulation'}` : 'off'}.  Attenuator: ${at} dB.${S.jp.jp1 ? '  Audio gain jumper fitted.' : ''}${S.bw ? '  20 MHz bandwidth limit.' : ''}`, M, y, 27); y += 38;
     if (S.curs) { text(curText(), M, y, 27); y += 36; } text(`Simulated waveform, ${S.board} integral detector.`, M, y, 24, 400, dark ? '#9fb0bf' : '#555');
@@ -419,25 +430,30 @@ function schemPicture(done) {
   const im = new Image(); im.onload = () => { const cv = document.createElement('canvas'); cv.width = sc.w * 2.5; cv.height = sc.h * 2.5; cv.getContext('2d').drawImage(im, 0, 0); done(cv); }; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 // ---- schematic and controls
-function flags(sc, th) { const seen = {}; return S.ch.map((c, k) => { if (!c.on) return ''; const p = sc.pts.find(q => q.id === c.node); if (!p) return ''; const n = seen[c.node] = (seen[c.node] || 0) + 1, x = p.x + 8 + (n - 1) * 36, y = p.y + 13; return `<g pointer-events="none"><circle cx="${p.x}" cy="${p.y}" r="5.5" fill="${COL[th][k]}"/><path d="M${p.x} ${p.y}L${x} ${y + 3}" stroke="${COL[th][k]}" stroke-width="2"/><rect x="${x}" y="${y - 4}" width="33" height="16" rx="3" fill="${COL[th][k]}"/><text x="${x + 16.5}" y="${y + 8}" text-anchor="middle" style="font-size:11px;font-weight:600;fill:#fff">CH${k + 1}</text></g>`; }).join(''); }
+function flags(sc, th) { const seen = {}; const used = active(); return S.ch.map((c, k) => { if (!used.includes(c)) return ''; const p = sc.pts.find(q => q.id === c.node); if (!p) return ''; const n = seen[c.node] = (seen[c.node] || 0) + 1, x = p.x + 8 + (n - 1) * 36, y = p.y + 13; return `<g pointer-events="none"><circle cx="${p.x}" cy="${p.y}" r="5.5" fill="${COL[th][k]}"/><path d="M${p.x} ${p.y}L${x} ${y + 3}" stroke="${COL[th][k]}" stroke-width="2"/><rect x="${x}" y="${y - 4}" width="33" height="16" rx="3" fill="${COL[th][k]}"/><text x="${x + 16.5}" y="${y + 8}" text-anchor="middle" style="font-size:11px;font-weight:600;fill:#fff">CH${k + 1}</text></g>`; }).join(''); }
 function drawSchem() { const sc = Schematic.schematic(S.board), v = $('svg'); v.setAttribute('viewBox', `0 0 ${sc.w} ${sc.h}`); v.setAttribute('class', S.jp.jp1 ? 'jp1' : ''); v.innerHTML = `<style>${Schematic.CSS}</style>` + sc.svg + flags(sc, 'print'); }
 const opts = (l, f, v) => l.map(x => `<option value="${x}"${x === v ? ' selected' : ''}>${f(x)}</option>`).join('');
 const nodeList = () => Object.keys(NODES).filter(n => !NODES[n].only || NODES[n].only === S.board);
+function mathRow() {
+  const M = S.math, src = (f, l) => `<select data-m="${f}" aria-label="Math ${l} channel">${opts([0, 1, 2, 3], x => 'CH' + (x + 1), M[f])}</select>`;
+  return `<tr id="mathrow"><td><b style="color:${COL.print[4]}">Math</b></td><td><input type="checkbox" data-m="on" ${M.on ? 'checked' : ''} aria-label="Show math"></td><td><span class="grp">${src('a', 'first')}<select data-m="op" aria-label="Math operation">${opts(['-', '+'], x => x === '-' ? 'minus' : 'plus', M.op)}</select>${src('b', 'second')}</span></td><td><select data-m="vd" aria-label="Math volts per division">${opts(VD, x => eng(x, 'V'), M.vd)}</select></td><td></td><td><input type="range" data-m="pos" min="-4" max="4" step="0.1" value="${M.pos}" aria-label="Math position"></td></tr>`;
+}
 function sync() {
   document.querySelectorAll('[data-board]').forEach(b => { b.classList.toggle('on', b.dataset.board === S.board); b.setAttribute('aria-pressed', b.dataset.board === S.board); });
   $('g_on').checked = S.gen.on; for (const k of ['dbm', 'mhz', 'm90', 'm150']) $('g_' + k).value = S.gen[k]; for (const k of ['a3', 'a6', 'a12', 'jp1']) $(k).checked = S.jp[k];
   $('jpname').textContent = `Audio gain (${S.board === 'MK20A' ? 'E2-E3' : 'JP1'})`; $('tdiv').innerHTML = opts(TD, x => eng(x, 's'), S.td); $('ovl').value = S.ovl; $('tsrc').value = S.trig.src; $('tedge').value = S.trig.edge; $('tlev').value = S.trig.lev; $('tpos').value = S.trig.pos; $('bwl').checked = S.bw; $('curs').checked = S.curs;
   $('tlev').disabled = !S.trig.src.startsWith('CH'); $('run').textContent = S.run ? 'Stop' : 'Run'; $('actname').textContent = 'CH' + (S.act + 1);
-  $('chs').tBodies[0].innerHTML = S.ch.map((c, k) => `<tr data-k="${k}" class="${k === S.act ? 'act' : ''}"><td><button class="chb ${c.on ? '' : 'off'}" style="background:${COL.print[k]}" data-f="on" aria-pressed="${c.on}">CH${k + 1}</button></td><td><select data-f="node" aria-label="CH${k + 1} test point">${opts(nodeList(), n => nodeName(n, S.board), c.node)}</select></td><td><select data-f="vd" aria-label="CH${k + 1} volts per division">${opts(VD, x => eng(x, 'V'), c.vd)}</select></td><td><select data-f="cpl" aria-label="CH${k + 1} coupling">${opts(['DC', 'AC'], x => x, c.cpl)}</select></td><td><input type="range" data-f="pos" min="-4" max="4" step="0.1" value="${c.pos}" aria-label="CH${k + 1} position"></td></tr>`).join('');
+  $('chs').tBodies[0].innerHTML = S.ch.map((c, k) => `<tr data-k="${k}" class="${k === S.act ? 'act' : ''}"><td><button class="chb ${c.on ? '' : 'off'}" style="background:${COL.print[k]}" data-f="on" aria-pressed="${k === S.act}" title="Select CH${k + 1}">CH${k + 1}</button></td><td><input type="checkbox" data-f="show" ${c.on ? 'checked' : ''} aria-label="Show CH${k + 1}"></td><td><select data-f="node" aria-label="CH${k + 1} test point">${opts(nodeList(), n => nodeName(n, S.board), c.node)}</select></td><td><select data-f="vd" aria-label="CH${k + 1} volts per division">${opts(VD, x => eng(x, 'V'), c.vd)}</select></td><td><select data-f="cpl" aria-label="CH${k + 1} coupling">${opts(['DC', 'AC'], x => x, c.cpl)}</select></td><td><input type="range" data-f="pos" min="-4" max="4" step="0.1" value="${c.pos}" aria-label="CH${k + 1} position"></td></tr>`).join('') + mathRow();
 }
 function change(keep) { rebuild(); if (!keep) frames = []; dirty = true; drawSchem(); const a = det.adapter(); $('read').innerHTML = `Estimated depot reading: <b>${a.vdc.toFixed(2)} Vdc</b>, Vac/Vdc <b>${a.ratio.toFixed(3)}</b>, distortion <b>${a.dist == null ? '-' : a.dist.toFixed(2) + '%'}</b>`; }
 // the first sweep is drawn at once; the rest of an overlay is added over the next few screen updates
 function sweep() { frames = []; acquire(); pending = S.ovl - 1; paint(); }
 function autoset() {
-  const on = S.ch.filter(c => c.on), n = on.length; if (!n) return; const r = det.record([...new Set(on.map(c => c.node))], 0, 1 / 30, 12000);
+  const src = active(), on = S.ch.filter(c => c.on), hasM = S.math.on && !mathRF(), n = on.length + hasM; if (!n) return; const r = det.record([...new Set(src.map(c => c.node))], 0, 1 / 30, 12000);
   on.forEach((c, i) => { const o = r.ch.find(q => q.id === c.node); let a = 1 / 0, b = -1 / 0; for (let j = 0; j < r.n; j++) { const e = o.env ? o.env[j] : 0; a = Math.min(a, o.base[j] - e); b = Math.max(b, o.base[j] + e); } const pp = b - a, room = 8 / n, slot = 4 - room * (i + .5);
     if (pp < .002) { c.cpl = 'DC'; c.vd = VD.find(v => b / v <= 3.500) || 5; c.pos = Math.round((slot - b / c.vd / 2) * 10) / 10; } else { const dig = ['SYNC', 'U18', 'U16', 'U14', 'D3'].includes(c.node); c.cpl = dig ? 'DC' : 'AC'; c.vd = VD.find(v => pp / v <= room * .85) || 5; const m = dig ? 0 : means[c.node] = o.base.reduce((x, y) => x + y, 0) / r.n; c.pos = Math.round((slot - ((a + b) / 2 - m) / c.vd) * 10) / 10; } });
-  const dig = on.every(c => ['SYNC', 'U18', 'U16', 'U14', 'D3', 'U4T'].includes(c.node)); S.td = dig ? 5e-5 : S.gen.m90 > 0 ? 5e-3 : 1e-3; S.trig = { src: dig ? 'SYNC' : 'MOD', edge: 1, lev: S.trig.lev, pos: 1 }; sync(); change();
+  if (hasM) { const w = mathWave(id => r.ch.find(q => q.id === id).base), a = Math.min(...w), b = Math.max(...w), room = 8 / n; S.math.vd = VD.find(v => (b - a) / v <= room * .85) || 5; S.math.pos = Math.round((-4 + room / 2 - (a + b) / 2 / S.math.vd) * 10) / 10; }
+  const dig = src.every(c => ['SYNC', 'U18', 'U16', 'U14', 'D3', 'U4T'].includes(c.node)); S.td = dig ? 5e-5 : S.gen.m90 > 0 ? 5e-3 : 1e-3; S.trig = { src: dig ? 'SYNC' : 'MOD', edge: 1, lev: S.trig.lev, pos: 1 }; sync(); change();
 }
 function loop() { if (S.run) { if (!loop.last || performance.now() - loop.last > 180) { loop.last = performance.now(); acquire(); paint(); dirty = false; } } else if (dirty) { dirty = false; sweep(); } else if (pending > 0) { const t = performance.now(); while (pending > 0 && performance.now() - t < 40) { acquire(); pending--; } paint(); } requestAnimationFrame(loop); }
 // ---- events
@@ -453,9 +469,12 @@ function probe(id) {
   const pp = b - a, off = c.cpl === 'AC' ? o.base.reduce((x, y) => x + y, 0) / r.n : 0; if (pp > .002 && (pp / c.vd > 7 || pp / c.vd < .4)) c.vd = VD.find(v => pp / v <= 5) || 5; if (pp > .002 && pp < 5 && (a - off) / c.vd > 3) c.cpl = 'AC'; if (pp <= .002) { c.cpl = 'DC'; c.vd = VD.find(v => b / v <= 3.5) || 5; }
   sync(); change();
 }
-$('chs').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr) return; const k = +tr.dataset.k; if (e.target.dataset.f === 'on') { const c = S.ch[k]; if (!c.on) { c.on = true; S.act = k; } else if (S.act === k) c.on = false; else S.act = k; sync(); change(); } else if (S.act !== k && e.target.tagName === 'TD') { S.act = k; sync(); drawSchem(); paint(); } });
-$('chs').addEventListener('change', e => { const f = e.target.dataset.f, k = +e.target.closest('tr').dataset.k; if (!f || f === 'pos') return; S.act = k; S.ch[k][f] = f === 'vd' ? +e.target.value : e.target.value; if (f === 'node') S.ch[k].on = true; sync(); change(); });
-$('chs').addEventListener('input', e => { if (e.target.dataset.f === 'pos') { S.ch[+e.target.closest('tr').dataset.k].pos = +e.target.value; paint(); } });
+$('chs').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr) return; const k = +tr.dataset.k; if (e.target.dataset.f === 'on') { S.act = k; if (!S.ch[k].on) { S.ch[k].on = true; change(); } sync(); drawSchem(); paint(); } else if (S.act !== k && e.target.tagName === 'TD') { S.act = k; sync(); drawSchem(); paint(); } });
+$('chs').addEventListener('change', e => {
+  const m = e.target.dataset.m; if (m) { if (m !== 'pos') { S.math[m] = m === 'on' ? e.target.checked : m === 'op' ? e.target.value : +e.target.value; sync(); change(); } return; }
+  if (e.target.dataset.f === 'show') { const k = +e.target.closest('tr').dataset.k; S.ch[k].on = e.target.checked; if (e.target.checked) S.act = k; sync(); change(); return; }
+  const f = e.target.dataset.f, k = +e.target.closest('tr').dataset.k; if (!f || f === 'pos') return; S.act = k; S.ch[k][f] = f === 'vd' ? +e.target.value : e.target.value; if (f === 'node') S.ch[k].on = true; sync(); change(); });
+$('chs').addEventListener('input', e => { if (e.target.dataset.m === 'pos') { S.math.pos = +e.target.value; paint(); } if (e.target.dataset.f === 'pos') { S.ch[+e.target.closest('tr').dataset.k].pos = +e.target.value; paint(); } });
 for (const k of ['dbm', 'mhz', 'm90', 'm150']) $('g_' + k).onchange = e => { const i = e.target, v = Math.min(+i.max, Math.max(+i.min, +i.value || 0)); S.gen[k] = v; if (S.gen.m90 + S.gen.m150 > 100) S.gen[k] = 100 - (k === 'm90' ? S.gen.m150 : S.gen.m90); i.value = S.gen[k]; change(); };
 $('g_on').onchange = e => { S.gen.on = e.target.checked; change(); }; for (const k of ['a3', 'a6', 'a12', 'jp1']) $(k).onchange = e => { S.jp[k] = e.target.checked; change(); };
 const setT = i => { S.td = TD[Math.max(0, Math.min(TD.length - 1, i))]; sync(); change(); }; $('tdiv').onchange = e => setT(TD.indexOf(+e.target.value)); $('tdn').onclick = () => setT(TD.indexOf(S.td) - 1); $('tup').onclick = () => setT(TD.indexOf(S.td) + 1);
