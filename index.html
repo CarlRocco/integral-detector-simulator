@@ -64,7 +64,7 @@ dialog{max-width:620px;border:1px solid var(--line);border-radius:8px;padding:18
 <h3>What it was checked against</h3>
 <ul><li>Test results from one MK20A and two MK20B boards: Vac/Vdc, distortion, linearity and chop frequency.</li><li>The voltage charts in the test procedure, for the timing, audio and driver levels.</li></ul>
 <h3>What is approximate</h3>
-<ul><li>RF levels and amplifier compression. The RF gain (8.2 dB) was worked out from the measured distortion.</li><li>Audio levels. They can differ from board to board, and the two board types read about 25% apart on the depot test set.</li><li>Edge speeds and delays below about 1 microsecond.</li><li>The depot readings. The test adapter's schematic was not available.</li></ul>
+<ul><li>RF levels and amplifier compression. The RF gain (8.2 dB) was worked out from the measured distortion.</li><li>Audio levels. They can differ from board to board, and the two board types read about 25% apart on the depot test set.</li><li>Edge speeds and delays below about 1 microsecond, including the height and width of the short spikes at U5 pin 13.</li><li>The depot readings. The test adapter's schematic was not available.</li></ul>
 <h3>What is not included</h3>
 <ul><li>Noise, probe loading, faults, and the SYNC IN input.</li><li>The real load on J2. The 600 ohm transformer is ideal, and its inductance is a guess until the real one is measured.</li></ul>
 <form method="dialog"><button class="pri">Close</button></form></dialog>
@@ -126,6 +126,9 @@ class Detector {
   u18(t) { return V8 * (1 - sq(t, 100e-9, 100e-9)); }
   u14(t) { return V8 * sq(t, 200e-9, 100e-9); }
   c9in(t) { return this.b.c9 === 'U1-8' ? this.u18(t) : this.u14(t); }
+  // U5D pin 13, from the currents in R25 (and R26), R20 and R10. It sits at the pin 12 voltage except while
+  // the output is still catching up after a chop edge, or when the output has reached its limit.
+  pin13(t) { return (this.xo / this.r25 + this.y / 2000 + (this.c9in(t) - this.vc9) / 1e5) / (1 / this.r25 + 1 / 2000 + 1 / 1e5); }
   timing(t) {
     let p = t / TCH; p = (p - Math.floor(p)) * 2;
     return p < 1 ? V8 - V8 * 2 / 3 * Math.pow(2, -p) : V8 * 2 / 3 * Math.pow(2, -(p - 1));
@@ -155,14 +158,29 @@ class Detector {
     if (this.load.henries) this.il += (this.op - this.om) / this.load.henries * dt;
   }
   runTo(t, max) { const n = Math.ceil((t - this.t) / max - 1e-9); if (n > 0) { const dt = (t - this.t) / n; for (let i = 0; i < n; i++) this.step(dt); } }
-  // Record nodes from tA to tB. base = slow part, env = RF amplitude (null when there is no RF)
+  // Like runTo, but takes short steps just after each chop edge and calls seen() after every step
+  runFine(t, max, seen) {
+    while (this.t < t - 1e-12) {
+      const half = TCH / 2, p = this.t - Math.floor(this.t / half) * half, fine = p < 2e-6;
+      this.step(Math.min(t - this.t, fine ? Math.min(max, 2.5e-8) : Math.min(max, Math.max(1e-10, half - p)))); seen();
+    }
+  }
+  // Record nodes from tA to tB. An id can also be a node object, which is how the math trace is recorded.
+  // Nodes marked peak have spikes much shorter than a slow sweep's sample spacing, so lo and hi keep the
+  // extremes between samples, like peak detect on a real scope.
+  // base = slow part, env = RF amplitude (null when there is no RF)
   record(ids, tA, tB, n) {
     this.reset(tA - 0.08); this.runTo(tA - 8e-6, 1e-6); this.runTo(tA, 5e-8);
     const h = (tB - tA) / (n - 1), sub = h > 1e-6 ? 2.5e-7 : 5e-8, out = ids.map(id => {
-      const nd = NODES[id]; return { id, base: new Float64Array(n), env: nd.env ? new Float64Array(n) : null }; });
+      const nd = id.f ? id : NODES[id], pk = nd.peak && h > 1e-7;
+      return { nd, id: id.f ? id.id : id, base: new Float64Array(n), env: nd.env ? new Float64Array(n) : null, lo: pk ? new Float64Array(n) : null, hi: pk ? new Float64Array(n) : null }; });
+    const pks = out.filter(o => o.lo); let k = 0;
+    const seen = () => { for (const o of pks) { const v = o.nd.f(this, this.t); if (v < o.lo[k]) o.lo[k] = v; if (v > o.hi[k]) o.hi[k] = v; } };
     for (let i = 0; i < n; i++) {
-      if (i) this.runTo(tA + i * h, sub);
-      for (const o of out) { const nd = NODES[o.id]; o.base[i] = nd.f(this, this.t); if (o.env) o.env[i] = nd.env(this, this.t); }
+      k = i; for (const o of pks) { o.lo[i] = 1 / 0; o.hi[i] = -1 / 0; }
+      if (i) { if (pks.length) this.runFine(tA + i * h, sub, seen); else this.runTo(tA + i * h, sub); }
+      if (pks.length) seen();
+      for (const o of out) { o.base[i] = o.nd.f(this, this.t); if (o.env) o.env[i] = o.nd.env(this, this.t); }
     }
     return { tA, tB, n, h, ch: out };
   }
@@ -189,6 +207,8 @@ const NODES = {
   TP8: lf('CR1 cathode, detected audio', 'TP8, detected audio', s => s.v),
   U5C10: lf('U5 pin 10, audio buffer input', 'U5 pin 10, audio buffer input', s => s.v - s.q12),
   U5C8: lf('U5 pin 8, audio buffer output', 'U5 pin 8, audio buffer output', s => s.xo),
+  U5D12: lf('U5 pin 12, 8.2 V reference', 'U5 pin 12, 8.2 V reference', () => V8),
+  U5D13: Object.assign(lf('U5 pin 13, summing junction', 'U5 pin 13, summing junction', (s, t) => s.pin13(t)), { peak: true }),
   TP9: lf('U5 pin 14, summing amplifier output', 'TP9, summing amplifier output', s => s.y),
   N19: lf('U5 pin 3, driver input', 'U5 pin 5, driver input', s => s.n19),
   DRVP: lf('U5 pin 1, + driver output', 'U5 pin 7, + driver output', s => s.plus),
@@ -302,6 +322,7 @@ function schematic(board, load) {
   L(190, 778, 190, 812, 700, 812, 700, 690, 1040, 690); dot(190, 778); T(1036, 685, '4', 'end', 'n'); T(1046, 694, 'SYNC', 'start', 'v'); T(1046, 706, 'OUT', 'start', 'v');
   // ---- probe points
   P('J1', 60, y1); P('U3OUT', 323, y1); P('U2OUT', 480, y1, 8, 20); P('D1A', 564, y1, -4, 20); P('TP8', 748, y1, 2, -14, d('', 'TP8')); P('U5C10', 108, y2); P('U5C8', 262, 435, 4, -14);
+  P('U5D13', 370, 435); P('U5D12', 394, 492);
   P('TP9', 498, 450, 14, -14, d('', 'TP9')); P('N19', 640, 412); P('DRVP', 788, 390, 6, -14); P('DRVM', 806, 563, 4, 20); P('OUTP', 1005, 390, 0, -14, d('', 'TP11')); P('OUTM', 1005, 563, 0, -14, d('', 'TP10'));
   P('U4T', 54, y3); P('SYNC', 180, y3, 6, -14, d('', 'TP1')); P('U18', d(268, 300), y3, 10, 22, d('', 'TP2'));
   if (A) { P('U16', 380, 748); P('U14', 362, y3); } else { P('D3', 440, 748, 0, -14); P('V5', 1012, 204, 0, 22, 'TP12'); }
@@ -333,6 +354,7 @@ const QUICK = [
   ['Detected audio', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], ch: [mk('TP8', .2, 'AC', 0)] })],
   ['Detected audio, chop detail', () => ({ td: 5e-5, trig: ['SYNC', 1, 4, 1], ovl: 32, ch: [mk('SYNC', 5, 'DC', 2), mk('TP8', .2, 'AC', -1.5)] })],
   ['Audio chain', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], ch: [mk('TP8', .5, 'AC', 2.5), mk('TP9', 1, 'AC', 0), mk('OUTP', .5, 'AC', -2.5)] })],
+  ['U5D pins 12 and 13', () => ({ td: 5e-5, trig: ['SYNC', 1, 4, 1], ch: [mk('U5D12', .2, 'AC', 2.5), mk('U5D13', .2, 'AC', 0), mk('TP9', 1, 'AC', -2.5)] })],
   ['Balanced outputs', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], ch: [mk('OUTP', .5, 'DC', 2), mk('OUTM', .5, 'DC', -2)] })],
   ['Balanced outputs, differential', () => ({ td: 1e-3, trig: ['MOD', 1, 0, 1], math: { a: 0, b: 1, op: '-', vd: 1, pos: -2.5 }, ch: [mk('OUTP', .5, 'DC', 2.8), mk('OUTM', .5, 'DC', .2)] })],
   ['RF carrier', () => ({ td: 5e-9, trig: ['CH1', 1, 0, 5], ch: [mk('J1', .1, 'DC', 0)] })],
@@ -356,7 +378,10 @@ const mathName = () => `CH${S.math.a + 1} ${S.math.op === '-' ? 'minus' : 'plus'
 const mathRF = () => mathSrc().some(c => NODES[c.node].env);
 const active = () => S.ch.filter(c => c.on).concat(mathSrc());
 const traces = () => S.ch.map((c, k) => [c, k]).filter(t => t[0].on).concat(S.math.on ? [[{ node: 'MATH', vd: S.math.vd, pos: S.math.pos, cpl: '', on: true }, 4]] : []);
-function mathWave(get) { const [a, b] = mathSrc(), x = get(a.node), y = get(b.node), p = offs(a), q = offs(b), g = S.math.op === '-' ? -1 : 1; return x.map((v, i) => v - p + g * (y[i] - q)); }
+function mathNode() { const [a, b] = mathSrc(), A = NODES[a.node], B = NODES[b.node], p = offs(a), q = offs(b), g = S.math.op === '-' ? -1 : 1; return { id: 'MATH', peak: A.peak || B.peak, f: (s, t) => A.f(s, t) - p + g * (B.f(s, t) - q) }; }
+// lowest and highest voltage at sample i: the RF envelope, the peaks between samples, or just the sample
+const low = (o, i, bf = 1) => o.lo ? o.lo[i] : o.base[i] - (o.env ? Math.abs(o.env[i]) * bf : 0);
+const high = (o, i, bf = 1) => o.hi ? o.hi[i] : o.base[i] + (o.env ? Math.abs(o.env[i]) * bf : 0);
 // ---- acquisition
 function rebuild() { det = new Detector(S.board, S.gen, S.jp, loadVal()); means = {}; }
 function meanOf(id) { if (!(id in means)) { const need = [...new Set(S.ch.map(c => c.node))].filter(n => !(n in means)); if (!need.includes(id)) need.push(id); const r = det.record(need, 0, 1 / 30, 12000); r.ch.forEach(c => means[c.id] = c.base.reduce((a, b) => a + b, 0) / r.n); } return means[id]; }
@@ -367,7 +392,7 @@ function findTrigger(t0, win) {
   if (tr.src === 'MOD') { const p = S.gen.m90 > 0 ? 1 / 30 : 1 / 150; return { t: Math.ceil(t0 / p) * p + (tr.edge < 0 ? p / 2 : 0), ok: true }; }
   if (tr.src === 'SYNC') return { t: Math.ceil(t0 / TCH) * TCH + (tr.edge < 0 ? TCH / 2 : 0), ok: true };
   const c = S.ch[+tr.src[2] - 1], off = offs(c), lev = tr.lev + off, w = 2 * Math.PI * S.gen.mhz * 1e6;
-  const val = (o, i) => o.env ? o.base[i] + tr.edge * o.env[i] * bwf() : o.base[i];
+  const val = (o, i) => (tr.edge > 0 ? high : low)(o, i, bwf());
   const scan = (a, b, n) => { const r = det.record([c.node], a, b, n), o = r.ch[0]; let hot = -1; for (let i = 1; i < n; i++) { const p = tr.edge * (val(o, i - 1) - lev), q = tr.edge * (val(o, i) - lev); if (q > 0 && hot < 0) hot = i; if (p <= 0 && q > 0) return { t: a + (i - 1 + p / (p - q)) * r.h, ok: true }; } return { hot: hot < 0 ? null : a + hot * r.h }; };
   let r = scan(t0, t0 + 1 / 30, 34000);
   if (NODES[c.node].env && (win < 2e-6 || !r.ok) && (r.ok || r.hot != null)) {
@@ -382,8 +407,8 @@ function acquire() {
   const win = S.td * 10, on = active(); if (!on.length) { frames = []; return; }
   tNow += win + 0.0237137; if (tNow > 40) tNow -= 40;
   const tr = findTrigger(tNow, win), tA = tr.t - S.trig.pos * S.td, n = win < 1e-6 ? 4001 : Math.max(4000, Math.ceil(win / 2.5e-6)); // slow sweeps need about 70 samples per chop cycle
-  const r = det.record([...new Set(on.map(c => c.node))], tA, tA + win, n); r.ch.forEach(c => r[c.id] = c); r.mhz = S.gen.mhz;
-  if (S.math.on && !mathRF()) r.MATH = { base: mathWave(id => r[id].base), env: null };
+  const ids = [...new Set(on.map(c => c.node))]; if (S.math.on && !mathRF()) ids.push(mathNode());
+  const r = det.record(ids, tA, tA + win, n); r.ch.forEach(c => r[c.id] = c); r.mhz = S.gen.mhz;
   trigState = tr.ok ? 'Triggered' : 'Auto (no trigger)';
   frames.push(r); while (frames.length > S.ovl) frames.shift();
 }
@@ -391,13 +416,14 @@ function acquire() {
 // Top and bottom edges of a filled trace. When the chop cycles are too close together to draw one by one,
 // each cycle becomes one point, so the picture is a solid band with no false gaps.
 function edges(o, r, bf, band) {
-  const X = [], top = [], bot = [], n = r.n, e = i => o.env ? Math.abs(o.env[i]) * bf : 0;
-  if (!band) { for (let i = 0; i < n; i++) { X.push(i / (n - 1)); top.push(o.base[i] + e(i)); bot.push(o.base[i] - e(i)); } return [X, top, bot]; }
-  // Whole chop cycles only. The first 1.5 us of each is skipped because it can still show the cycle before.
+  const X = [], top = [], bot = [], n = r.n;
+  if (!band) { for (let i = 0; i < n; i++) { X.push(i / (n - 1)); top.push(high(o, i, bf)); bot.push(low(o, i, bf)); } return [X, top, bot]; }
+  // Whole chop cycles only. The first 1.5 us of each is skipped because it can still show the cycle before,
+  // except on a peak trace, where the spike is there and the rest is flat.
   const m0 = Math.ceil(r.tA / TCH), m1 = Math.floor(r.tB / TCH), win = r.tB - r.tA;
   for (let m = m0; m < m1; m++) {
     let a = -1 / 0, b = 1 / 0; const i1 = Math.min(n - 1, Math.floor(((m + 1) * TCH - r.tA) / r.h));
-    for (let i = Math.max(0, Math.ceil((m * TCH + 1.5e-6 - r.tA) / r.h)); i <= i1; i++) { a = Math.max(a, o.base[i] + e(i)); b = Math.min(b, o.base[i] - e(i)); }
+    for (let i = Math.max(0, Math.ceil((m * TCH + (o.lo ? 0 : 1.5e-6) - r.tA) / r.h)); i <= i1; i++) { a = Math.max(a, high(o, i, bf)); b = Math.min(b, low(o, i, bf)); }
     X.push(((m + .5) * TCH - r.tA) / win); top.push(a); bot.push(b);
   }
   // carry the edges in a straight line to both sides of the screen
@@ -421,7 +447,7 @@ function drawScope(g, X, Y, W, H, th, lw) {
       } else {
         g.globalAlpha = multi ? .45 : 1; g.beginPath();
         if (o.env || r.n <= cols * 1.5) for (let i = 0; i < r.n; i++) { const v = o.base[i] + (o.env ? o.env[i] * bf * Math.cos(w * (r.tA + i * r.h)) : 0); g.lineTo(i / (r.n - 1) * W, y(v)); }
-        else for (let q = 0, i = 0; q < cols; q++) { const e = Math.min(r.n, Math.floor((q + 1) / cols * r.n) + 1); let a = 1 / 0, b = -1 / 0, f = o.base[i], l = f; for (; i < e; i++) { l = o.base[i]; if (l < a) a = l; if (l > b) b = l; } i = Math.max(0, i - 1); const px = (q + .5) / cols * W; if (y(b) - y(a) > -lw * 1.5) g.lineTo(px, y((a + b) / 2)); else if (f <= l) { g.lineTo(px, y(a)); g.lineTo(px, y(b)); } else { g.lineTo(px, y(b)); g.lineTo(px, y(a)); } }
+        else for (let q = 0, i = 0; q < cols; q++) { const e = Math.min(r.n, Math.floor((q + 1) / cols * r.n) + 1); let a = 1 / 0, b = -1 / 0, f = o.base[i], l = f; for (; i < e; i++) { l = o.base[i]; a = Math.min(a, low(o, i)); b = Math.max(b, high(o, i)); } i = Math.max(0, i - 1); const px = (q + .5) / cols * W; if (y(b) - y(a) > -lw * 1.5) g.lineTo(px, y((a + b) / 2)); else if (f <= l) { g.lineTo(px, y(a)); g.lineTo(px, y(b)); } else { g.lineTo(px, y(b)); g.lineTo(px, y(a)); } }
         g.stroke();
       }
       g.globalAlpha = 1; g.setLineDash([]);
@@ -433,9 +459,9 @@ function drawScope(g, X, Y, W, H, th, lw) {
   g.restore(); g.strokeStyle = dark ? '#5d7183' : '#26323f'; g.lineWidth = lw; g.strokeRect(X, Y, W, H);
 }
 function measure(c) {
-  const r = frames[frames.length - 1], o = r && r[c.node]; if (!o) return null; const e = o.env, bf = bwf(); let a = 1 / 0, b = -1 / 0, m = 0;
-  for (let i = 0; i < r.n; i++) { const v = o.base[i], q = e ? e[i] * bf : 0; a = Math.min(a, v - q); b = Math.max(b, v + q); m += v / r.n; }
-  let f = null; if (e) f = S.gen.on ? S.gen.mhz * 1e6 : null; else if (b - a > .01 && r.tB - r.tA >= 2 * TCH) f = 1 / TCH; // every non-RF signal here repeats at the chop rate
+  const r = frames[frames.length - 1], o = r && r[c.node]; if (!o) return null; const bf = bwf(); let a = 1 / 0, b = -1 / 0, m = 0;
+  for (let i = 0; i < r.n; i++) { a = Math.min(a, low(o, i, bf)); b = Math.max(b, high(o, i, bf)); m += o.base[i] / r.n; }
+  let f = null; if (o.env) f = S.gen.on ? S.gen.mhz * 1e6 : null; else if (b - a > .01 && r.tB - r.tA >= 2 * TCH) f = 1 / TCH; // every non-RF signal here repeats at the chop rate
   return { pp: b - a, dc: m, f };
 }
 const curText = () => { const m = S.math.on && !S.ch[S.act].on, c = m ? S.math : S.ch[S.act], dt = Math.abs(S.cur.t[1] - S.cur.t[0]) * S.td, dv = Math.abs(S.cur.v[0] - S.cur.v[1]) * c.vd; return `Cursors: ${eng(dt, 's')} (${eng(dt ? 1 / dt : NaN, 'Hz')}), ${eng(dv, 'V')} on ${m ? 'Math' : 'CH' + (S.act + 1)}`; };
@@ -486,10 +512,10 @@ function change(keep) { rebuild(); if (!keep) frames = []; dirty = true; drawSch
 // the first sweep is drawn at once; the rest of an overlay is added over the next few screen updates
 function sweep() { frames = []; acquire(); pending = S.ovl - 1; paint(); }
 function autoset() {
-  const src = active(), on = S.ch.filter(c => c.on), hasM = S.math.on && !mathRF(), n = on.length + hasM; if (!n) return; const r = det.record([...new Set(src.map(c => c.node))], 0, 1 / 30, 12000);
-  on.forEach((c, i) => { const o = r.ch.find(q => q.id === c.node); let a = 1 / 0, b = -1 / 0; for (let j = 0; j < r.n; j++) { const e = o.env ? o.env[j] : 0; a = Math.min(a, o.base[j] - e); b = Math.max(b, o.base[j] + e); } const pp = b - a, room = 8 / n, slot = 4 - room * (i + .5);
-    if (pp < .002) { c.cpl = 'DC'; c.vd = VD.find(v => b / v <= 3.500) || 5; c.pos = Math.round((slot - b / c.vd / 2) * 10) / 10; } else { const dig = ['SYNC', 'U18', 'U16', 'U14', 'D3'].includes(c.node); c.cpl = dig ? 'DC' : 'AC'; c.vd = VD.find(v => pp / v <= room * .85) || 5; const m = dig ? 0 : means[c.node] = o.base.reduce((x, y) => x + y, 0) / r.n; c.pos = Math.round((slot - ((a + b) / 2 - m) / c.vd) * 10) / 10; } });
-  if (hasM) { const w = mathWave(id => r.ch.find(q => q.id === id).base), a = Math.min(...w), b = Math.max(...w), room = 8 / n; S.math.vd = VD.find(v => (b - a) / v <= room * .85) || 5; S.math.pos = Math.round((-4 + room / 2 - (a + b) / 2 / S.math.vd) * 10) / 10; }
+  const src = active(), on = S.ch.filter(c => c.on), hasM = S.math.on && !mathRF(), n = on.length + hasM; if (!n) return; const ids = [...new Set(src.map(c => c.node))]; if (hasM) ids.push(mathNode()); const r = det.record(ids, 0, 1 / 30, 12000);
+  on.forEach((c, i) => { const o = r.ch.find(q => q.id === c.node); let a = 1 / 0, b = -1 / 0; for (let j = 0; j < r.n; j++) { a = Math.min(a, low(o, j)); b = Math.max(b, high(o, j)); } const pp = b - a, room = 8 / n, slot = 4 - room * (i + .5);
+    if (pp < .002 && hasM && mathSrc().includes(c)) { c.cpl = 'AC'; c.vd = .2; c.pos = Math.round(slot * 10) / 10; } else if (pp < .002) { c.cpl = 'DC'; c.vd = VD.find(v => b / v <= 3.500) || 5; c.pos = Math.round((slot - b / c.vd / 2) * 10) / 10; } else { const dig = ['SYNC', 'U18', 'U16', 'U14', 'D3'].includes(c.node); c.cpl = dig ? 'DC' : 'AC'; c.vd = VD.find(v => pp / v <= room * .85) || 5; const m = dig ? 0 : means[c.node] = o.base.reduce((x, y) => x + y, 0) / r.n; c.pos = Math.round((slot - ((a + b) / 2 - m) / c.vd) * 10) / 10; } });
+  if (hasM) { const o = r.ch.find(q => q.id === 'MATH'); let a = 1 / 0, b = -1 / 0; for (let j = 0; j < r.n; j++) { a = Math.min(a, low(o, j)); b = Math.max(b, high(o, j)); } const room = 8 / n; S.math.vd = VD.find(v => (b - a) / v <= room * .85) || 5; S.math.pos = Math.round((-4 + room / 2 - (a + b) / 2 / S.math.vd) * 10) / 10; }
   const dig = src.every(c => ['SYNC', 'U18', 'U16', 'U14', 'D3', 'U4T'].includes(c.node)); S.td = dig ? 5e-5 : S.gen.m90 > 0 ? 5e-3 : 1e-3; S.trig = { src: dig ? 'SYNC' : 'MOD', edge: 1, lev: S.trig.lev, pos: 1 }; sync(); change();
 }
 function loop() { if (S.run) { if (!loop.last || performance.now() - loop.last > 180) { loop.last = performance.now(); acquire(); paint(); dirty = false; } } else if (dirty) { dirty = false; sweep(); } else if (pending > 0) { const t = performance.now(); while (pending > 0 && performance.now() - t < 40) { acquire(); pending--; } paint(); } requestAnimationFrame(loop); }
@@ -501,7 +527,7 @@ document.querySelectorAll('[data-board]').forEach(b => b.onclick = () => { if (S
 $('svg').addEventListener('click', e => { const p = e.target.closest('.probe'); if (p) probe(p.dataset.node); });
 $('svg').addEventListener('keydown', e => { const p = e.target.closest('.probe'); if (p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); probe(p.dataset.node); } });
 function probe(id) {
-  const c = S.ch[S.act]; c.node = id; c.on = true; const r = det.record([id], 0, 1 / 30, 12000), o = r.ch[0]; let a = 1 / 0, b = -1 / 0; for (let j = 0; j < r.n; j++) { const e = o.env ? o.env[j] : 0; a = Math.min(a, o.base[j] - e); b = Math.max(b, o.base[j] + e); }
+  const c = S.ch[S.act]; c.node = id; c.on = true; const r = det.record([id], 0, 1 / 30, 12000), o = r.ch[0]; let a = 1 / 0, b = -1 / 0; for (let j = 0; j < r.n; j++) { a = Math.min(a, low(o, j)); b = Math.max(b, high(o, j)); }
   // choose a readable scale only when the present one would hide the signal
   const pp = b - a, off = c.cpl === 'AC' ? o.base.reduce((x, y) => x + y, 0) / r.n : 0; if (pp > .002 && (pp / c.vd > 7 || pp / c.vd < .4)) c.vd = VD.find(v => pp / v <= 5) || 5; if (pp > .002 && pp < 5 && (a - off) / c.vd > 3) c.cpl = 'AC'; if (pp <= .002) { c.cpl = 'DC'; c.vd = VD.find(v => b / v <= 3.5) || 5; }
   sync(); change();
